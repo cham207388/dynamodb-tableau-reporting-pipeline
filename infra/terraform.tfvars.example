@@ -1,0 +1,51 @@
+aws_region                    = "us-east-1"
+project_name                  = "dynamodb-tableau-reporting"
+environment                   = "dev"
+
+create_sample_tables          = true
+sample_table_prefix           = "reporting"
+export_all_sample_tables      = true
+dynamodb_deletion_protection_enabled = false
+
+create_dynamodb_table         = false
+dynamodb_table_name           = "orders"
+dynamodb_table_arn            = "arn:aws:dynamodb:us-east-1:123456789012:table/orders"
+
+analytics_bucket_name         = "my-company-analytics-data-dev"
+
+export_format                 = "DYNAMODB_JSON"
+export_schedule_expression    = "cron(0 7 * * ? *)"
+export_polling_seconds        = 300
+
+glue_database_name            = "analytics_dev"
+glue_job_name                 = "dynamodb-to-parquet"
+glue_version                  = "4.0"
+glue_worker_type              = "G.1X"
+glue_number_of_workers        = 2
+enable_glue_crawler           = true
+
+athena_workgroup_name         = "tableau-reporting-dev"
+
+create_tableau_iam_user       = false
+tableau_iam_user_name         = "tableau-athena-dev"
+
+cloudwatch_log_retention_days = 14
+enable_cloudwatch_alarms      = false
+
+raw_export_retention_days     = 30
+athena_results_retention_days = 7
+
+# Optional: override the default reporting_tables list built from sample tables.
+# reporting_tables = [
+#   {
+#     logical_name   = "orders"
+#     table_name     = "dev-reporting-orders"
+#     table_arn      = "arn:aws:dynamodb:us-east-1:123456789012:table/dev-reporting-orders"
+#     raw_prefix     = "raw/dynamodb/orders"
+#     curated_prefix = "curated/orders"
+#   }
+# ]
+
+common_tags = {
+  Owner = "data-platform"
+}

@@ -1,0 +1,236 @@
+{
+  "Comment": "DynamoDB to Tableau reporting pipeline - processes each configured table",
+  "StartAt": "ProcessReportingTables",
+  "States": {
+    "ProcessReportingTables": {
+      "Type": "Map",
+      "ItemsPath": "$.reporting_tables",
+      "MaxConcurrency": 2,
+      "Parameters": {
+        "table.$": "$$.Map.Item.Value",
+        "s3_bucket.$": "$.s3_bucket",
+        "export_format.$": "$.export_format",
+        "glue_database_name.$": "$.glue_database_name",
+        "execution_id.$": "$$.Execution.Id"
+      },
+      "Iterator": {
+        "StartAt": "StartExport",
+        "States": {
+          "StartExport": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${start_export_lambda_arn}",
+              "Payload": {
+                "table.$": "$.table",
+                "s3_bucket.$": "$.s3_bucket",
+                "export_format.$": "$.export_format",
+                "glue_database_name.$": "$.glue_database_name",
+                "execution_id.$": "$.execution_id"
+              }
+            },
+            "ResultSelector": {
+              "export_arn.$": "$.Payload.export_arn",
+              "logical_name.$": "$.Payload.logical_name",
+              "table_name.$": "$.Payload.table_name",
+              "table_arn.$": "$.Payload.table_arn",
+              "s3_bucket.$": "$.Payload.s3_bucket",
+              "raw_prefix.$": "$.Payload.raw_prefix",
+              "raw_s3_path.$": "$.Payload.raw_s3_path",
+              "curated_prefix.$": "$.Payload.curated_prefix",
+              "curated_s3_path.$": "$.Payload.curated_s3_path",
+              "export_date.$": "$.Payload.export_date",
+              "export_format.$": "$.Payload.export_format",
+              "glue_database_name.$": "$.Payload.glue_database_name"
+            },
+            "ResultPath": "$.export",
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "ExportStartFailed"
+              }
+            ],
+            "Next": "WaitForExport"
+          },
+          "WaitForExport": {
+            "Type": "Wait",
+            "Seconds": ${export_polling_seconds},
+            "Next": "CheckExport"
+          },
+          "CheckExport": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${check_export_lambda_arn}",
+              "Payload.$": "$.export"
+            },
+            "ResultSelector": {
+              "export_arn.$": "$.Payload.export_arn",
+              "status.$": "$.Payload.status",
+              "logical_name.$": "$.Payload.logical_name",
+              "table_name.$": "$.Payload.table_name",
+              "table_arn.$": "$.Payload.table_arn",
+              "s3_bucket.$": "$.Payload.s3_bucket",
+              "raw_prefix.$": "$.Payload.raw_prefix",
+              "raw_s3_path.$": "$.Payload.raw_s3_path",
+              "curated_prefix.$": "$.Payload.curated_prefix",
+              "curated_s3_path.$": "$.Payload.curated_s3_path",
+              "export_date.$": "$.Payload.export_date",
+              "export_format.$": "$.Payload.export_format",
+              "glue_database_name.$": "$.Payload.glue_database_name"
+            },
+            "ResultPath": "$.export",
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "ExportCheckFailed"
+              }
+            ],
+            "Next": "EvaluateExportStatus"
+          },
+          "EvaluateExportStatus": {
+            "Type": "Choice",
+            "Choices": [
+              {
+                "Variable": "$.export.status",
+                "StringEquals": "COMPLETED",
+                "Next": "StartGlueJob"
+              },
+              {
+                "Variable": "$.export.status",
+                "StringEquals": "IN_PROGRESS",
+                "Next": "WaitForExport"
+              }
+            ],
+            "Default": "ExportFailed"
+          },
+          "StartGlueJob": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:glue:startJobRun",
+            "Parameters": {
+              "JobName": "${glue_job_name}",
+              "Arguments": {
+                "--RAW_S3_PATH.$": "$.export.raw_s3_path",
+                "--CURATED_S3_PATH.$": "$.export.curated_s3_path",
+                "--TABLE_NAME.$": "$.export.table_name",
+                "--LOGICAL_NAME.$": "$.export.logical_name",
+                "--EXPORT_DATE.$": "$.export.export_date",
+                "--EXPORT_FORMAT.$": "$.export.export_format",
+                "--GLUE_DATABASE_NAME.$": "$.export.glue_database_name"
+              }
+            },
+            "ResultPath": "$.glue",
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "GlueStartFailed"
+              }
+            ],
+            "Next": "WaitForGlueJob"
+          },
+          "WaitForGlueJob": {
+            "Type": "Wait",
+            "Seconds": 60,
+            "Next": "GetGlueJobRun"
+          },
+          "GetGlueJobRun": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:glue:getJobRun",
+            "Parameters": {
+              "JobName": "${glue_job_name}",
+              "RunId.$": "$.glue.JobRunId"
+            },
+            "ResultPath": "$.glue_status",
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.error",
+                "Next": "GlueStatusFailed"
+              }
+            ],
+            "Next": "EvaluateGlueJobStatus"
+          },
+          "EvaluateGlueJobStatus": {
+            "Type": "Choice",
+            "Choices": [
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "SUCCEEDED",
+                "Next": "${glue_success_next_state}"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "RUNNING",
+                "Next": "WaitForGlueJob"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "STARTING",
+                "Next": "WaitForGlueJob"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "STOPPING",
+                "Next": "WaitForGlueJob"
+              }
+            ],
+            "Default": "GlueJobFailed"
+          },
+          "StartCrawler": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+            "Parameters": {
+              "Name.$": "States.Format('${glue_crawler_name_prefix}-{}', $.export.logical_name)"
+            },
+            "ResultPath": "$.crawler",
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "ResultPath": "$.crawler_error",
+                "Next": "TableSucceeded"
+              }
+            ],
+            "Next": "TableSucceeded"
+          },
+          "TableSucceeded": {
+            "Type": "Succeed"
+          },
+          "ExportStartFailed": {
+            "Type": "Fail",
+            "Error": "ExportStartFailed",
+            "Cause": "Failed to start DynamoDB export"
+          },
+          "ExportCheckFailed": {
+            "Type": "Fail",
+            "Error": "ExportCheckFailed",
+            "Cause": "Failed while checking DynamoDB export status"
+          },
+          "ExportFailed": {
+            "Type": "Fail",
+            "Error": "ExportFailed",
+            "Cause": "DynamoDB export did not complete successfully"
+          },
+          "GlueStartFailed": {
+            "Type": "Fail",
+            "Error": "GlueStartFailed",
+            "Cause": "Failed to start Glue ETL job"
+          },
+          "GlueStatusFailed": {
+            "Type": "Fail",
+            "Error": "GlueStatusFailed",
+            "Cause": "Failed to read Glue job run status"
+          },
+          "GlueJobFailed": {
+            "Type": "Fail",
+            "Error": "GlueJobFailed",
+            "Cause": "Glue ETL job did not succeed"
+          }
+        }
+      },
+      "End": true
+    }
+  }
+}

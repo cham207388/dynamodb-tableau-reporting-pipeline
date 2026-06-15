@@ -1,0 +1,168 @@
+# DynamoDB -> Tableau reporting pipeline
+# Run `make help` for available commands.
+
+SHELL := /bin/bash
+INFRA_DIR := infra
+SEED_DIR := seed-data
+VENV_DIR := $(SEED_DIR)/.venv
+PYTHON := $(VENV_DIR)/bin/python
+PIP := $(VENV_DIR)/bin/pip
+
+DEMO_TFVARS := terraform.demo.tfvars
+PROD_TFVARS := terraform.prod.tfvars
+
+AWS_PROFILE ?=
+AWS_REGION ?= us-east-1
+DEMO_ENVIRONMENT ?= dev
+
+# Optional: pass AWS profile/region to Terraform and AWS CLI.
+ifdef AWS_PROFILE
+export AWS_PROFILE
+TF_VAR_aws_region := $(AWS_REGION)
+export AWS_DEFAULT_REGION := $(AWS_REGION)
+endif
+
+ifndef AWS_PROFILE
+export AWS_DEFAULT_REGION := $(AWS_REGION)
+endif
+
+TF := terraform -chdir=$(INFRA_DIR)
+DEMO_VAR_FILE := -var-file=$(DEMO_TFVARS)
+PROD_VAR_FILE := -var-file=$(PROD_TFVARS)
+
+.PHONY: help
+help: ## Show available commands
+	@grep -E '^[a-zA-Z0-9_.-]+:.*##' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+.PHONY: init
+init: ## Initialize Terraform in infra/
+	$(TF) init -upgrade
+
+.PHONY: fmt
+fmt: ## Format Terraform files
+	$(TF) fmt -recursive
+
+.PHONY: validate
+validate: init ## Validate Terraform configuration
+	$(TF) validate
+
+.PHONY: plan-demo
+plan-demo: init ## Plan demo stack (sample tables + seed workflow)
+	$(TF) plan $(DEMO_VAR_FILE)
+
+.PHONY: plan-prod
+plan-prod: init ## Plan production stack
+	$(TF) plan $(PROD_VAR_FILE)
+
+.PHONY: apply-demo
+apply-demo: init ## Apply demo stack
+	$(TF) apply $(DEMO_VAR_FILE)
+
+.PHONY: apply-prod
+apply-prod: init ## Apply production stack
+	$(TF) apply $(PROD_VAR_FILE)
+
+.PHONY: destroy-demo
+destroy-demo: init ## Destroy demo stack
+	$(TF) destroy $(DEMO_VAR_FILE)
+
+.PHONY: destroy-prod
+destroy-prod: init ## Destroy production stack
+	$(TF) destroy $(PROD_VAR_FILE)
+
+.PHONY: output-demo
+output-demo: ## Show Terraform outputs for demo stack
+	$(TF) output $(DEMO_VAR_FILE)
+
+.PHONY: output-prod
+output-prod: ## Show Terraform outputs for production stack
+	$(TF) output $(PROD_VAR_FILE)
+
+.PHONY: seed-venv
+seed-venv: ## Create Python virtualenv for seed-data
+	python3 -m venv $(VENV_DIR)
+	$(PIP) install --upgrade pip
+	$(PIP) install -r $(SEED_DIR)/requirements.txt
+
+.PHONY: seed-dry-run
+seed-dry-run: seed-venv ## Generate sample data without writing to DynamoDB
+	$(PYTHON) $(SEED_DIR)/seed_dynamodb_reporting_data.py \
+		--environment $(DEMO_ENVIRONMENT) \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--dry-run
+
+.PHONY: seed
+seed: seed-venv ## Load sample e-commerce data into demo DynamoDB tables
+	$(PYTHON) $(SEED_DIR)/seed_dynamodb_reporting_data.py \
+		--environment $(DEMO_ENVIRONMENT) \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--customers-count 100 \
+		--products-count 50 \
+		--orders-count 500 \
+		--inventory-events-per-product 5
+
+.PHONY: seed-small
+seed-small: seed-venv ## Load a smaller dataset for quick local testing
+	$(PYTHON) $(SEED_DIR)/seed_dynamodb_reporting_data.py \
+		--environment $(DEMO_ENVIRONMENT) \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--customers-count 25 \
+		--products-count 20 \
+		--orders-count 50 \
+		--inventory-events-per-product 3
+
+.PHONY: demo-setup
+demo-setup: apply-demo seed ## Deploy demo infra and load seed data
+	@echo "Demo setup complete. Run 'make run-pipeline-demo' to execute the pipeline once."
+
+.PHONY: run-pipeline-demo
+run-pipeline-demo: ## Manually start the Step Functions workflow (demo)
+	@STATE_MACHINE_ARN=$$($(TF) output $(DEMO_VAR_FILE) -raw step_function_arn); \
+	SCHEDULE_INPUT=$$(aws scheduler get-schedule \
+		--name $$($(TF) output $(DEMO_VAR_FILE) -raw eventbridge_schedule_name) \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'Target.Input' --output text); \
+	aws stepfunctions start-execution \
+		--state-machine-arn "$$STATE_MACHINE_ARN" \
+		--input "$$SCHEDULE_INPUT" \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
+
+.PHONY: run-pipeline-prod
+run-pipeline-prod: ## Manually start the Step Functions workflow (prod)
+	@STATE_MACHINE_ARN=$$($(TF) output $(PROD_VAR_FILE) -raw step_function_arn); \
+	SCHEDULE_INPUT=$$(aws scheduler get-schedule \
+		--name $$($(TF) output $(PROD_VAR_FILE) -raw eventbridge_schedule_name) \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'Target.Input' --output text); \
+	aws stepfunctions start-execution \
+		--state-machine-arn "$$STATE_MACHINE_ARN" \
+		--input "$$SCHEDULE_INPUT" \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
+
+.PHONY: check-demo-tables
+check-demo-tables: ## Verify demo DynamoDB tables exist
+	@for table in customers products orders order-items payments inventory-events; do \
+		echo "Checking $(DEMO_ENVIRONMENT)-reporting-$$table ..."; \
+		aws dynamodb describe-table \
+			--table-name "$(DEMO_ENVIRONMENT)-reporting-$$table" \
+			--region $(AWS_REGION) \
+			$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+			--query 'Table.TableStatus' --output text; \
+	done
+
+.PHONY: test
+test: validate seed-dry-run ## Run local validation checks (Terraform + seed dry-run)
+	@echo "Local checks passed."
+
+.PHONY: clean
+clean: ## Remove local build artifacts
+	rm -rf $(INFRA_DIR)/.terraform/build
+	rm -rf $(SEED_DIR)/.venv
+	rm -rf scripts/__pycache__ seed-data/__pycache__
