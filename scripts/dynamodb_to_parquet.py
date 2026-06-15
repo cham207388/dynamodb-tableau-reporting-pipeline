@@ -135,17 +135,31 @@ def read_dynamodb_json_export(glue_context: GlueContext, raw_s3_path: str) -> Da
 
 
 def typed_dynamodb_attribute(attribute_column: F.Column, type_name: str) -> F.Column:
-    """Extract a scalar value from a DynamoDB typed attribute struct (S/N/BOOL/...)."""
+    """
+    Extract a scalar from a DynamoDB typed attribute struct (S/N/BOOL/...).
+
+    Spark validates getField() against the inferred struct schema. DynamoDB exports
+    only include the type wrapper present on each attribute (e.g. state uses S, not N),
+    so coalescing S/N/BOOL via getField() raises AnalysisException. Serialize the
+    attribute struct to JSON and use get_json_object instead.
+    """
+    attribute_json = F.to_json(attribute_column)
+
     if type_name == "boolean":
-        return attribute_column.getField("BOOL").cast(BooleanType())
+        return F.get_json_object(attribute_json, "$.BOOL").cast(BooleanType())
+
     if type_name == "double":
-        return attribute_column.getField("N").cast(DoubleType())
+        return F.coalesce(
+            F.get_json_object(attribute_json, "$.N"),
+            F.get_json_object(attribute_json, "$.S"),
+        ).cast(DoubleType())
+
     return F.coalesce(
-        attribute_column.getField("S"),
-        attribute_column.getField("N").cast("string"),
-        F.when(attribute_column.getField("BOOL").isNotNull(), attribute_column.getField("BOOL").cast("string")),
-        F.when(attribute_column.getField("M").isNotNull(), F.to_json(attribute_column.getField("M"))),
-        F.when(attribute_column.getField("L").isNotNull(), F.to_json(attribute_column.getField("L"))),
+        F.get_json_object(attribute_json, "$.S"),
+        F.get_json_object(attribute_json, "$.N"),
+        F.get_json_object(attribute_json, "$.BOOL"),
+        F.get_json_object(attribute_json, "$.M"),
+        F.get_json_object(attribute_json, "$.L"),
     ).cast(StringType())
 
 
