@@ -40,12 +40,12 @@ locals {
 
   sample_table_arns = {
     for logical_name, table_name in local.sample_table_names :
-    logical_name => "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${table_name}"
+    logical_name => "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/${table_name}"
   }
 
   # Single custom table ARN when created by Terraform (Mode C)
   created_single_table_arn = var.create_dynamodb_table && !var.create_sample_tables ? (
-    "arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${var.dynamodb_table_name}"
+    "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/${var.dynamodb_table_name}"
   ) : null
 
   # Reporting tables list passed to Step Functions / Scheduler

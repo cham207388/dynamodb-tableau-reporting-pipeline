@@ -70,8 +70,13 @@ resource "aws_dynamodb_table" "orders" {
   }
 
   global_secondary_index {
-    name            = "customer_id-index"
-    hash_key        = "customer_id"
+    name = "customer_id-index"
+
+    key_schema {
+      attribute_name = "customer_id"
+      key_type       = "HASH"
+    }
+
     projection_type = "ALL"
   }
 
@@ -135,8 +140,13 @@ resource "aws_dynamodb_table" "payments" {
   }
 
   global_secondary_index {
-    name            = "order_id-index"
-    hash_key        = "order_id"
+    name = "order_id-index"
+
+    key_schema {
+      attribute_name = "order_id"
+      key_type       = "HASH"
+    }
+
     projection_type = "ALL"
   }
 

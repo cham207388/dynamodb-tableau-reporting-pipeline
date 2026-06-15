@@ -42,7 +42,7 @@ resource "aws_iam_role_policy" "step_functions" {
             "glue:BatchStopJobRun"
           ]
           Resource = [
-            "arn:aws:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:job/${aws_glue_job.dynamodb_to_parquet.name}"
+            "arn:aws:glue:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:job/${aws_glue_job.dynamodb_to_parquet.name}"
           ]
         },
         {
@@ -89,7 +89,7 @@ resource "aws_iam_role_policy" "step_functions" {
           ]
           Resource = [
             for crawler in aws_glue_crawler.curated :
-            "arn:aws:glue:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:crawler/${crawler.name}"
+            "arn:aws:glue:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:crawler/${crawler.name}"
           ]
         }
       ] : []
