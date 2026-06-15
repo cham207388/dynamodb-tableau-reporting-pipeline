@@ -71,12 +71,12 @@ destroy-prod: init ## Destroy production stack
 	$(TF) destroy $(PROD_VAR_FILE)
 
 .PHONY: output-demo
-output-demo: ## Show Terraform outputs for demo stack
-	$(TF) output $(DEMO_VAR_FILE)
+output-demo: ## Show Terraform outputs for demo stack (reads from Terraform state)
+	$(TF) output
 
 .PHONY: output-prod
-output-prod: ## Show Terraform outputs for production stack
-	$(TF) output $(PROD_VAR_FILE)
+output-prod: ## Show Terraform outputs for production stack (reads from Terraform state)
+	$(TF) output
 
 .PHONY: seed-venv
 seed-venv: ## Create Python virtualenv for seed-data
@@ -120,12 +120,18 @@ demo-setup: apply-demo seed ## Deploy demo infra and load seed data
 
 .PHONY: run-pipeline-demo
 run-pipeline-demo: ## Manually start the Step Functions workflow (demo)
-	@STATE_MACHINE_ARN=$$($(TF) output $(DEMO_VAR_FILE) -raw step_function_arn); \
+	@STATE_MACHINE_ARN=$$($(TF) output -raw step_function_arn); \
+	SCHEDULE_NAME=$$($(TF) output -raw eventbridge_schedule_name); \
+	if [ -z "$$STATE_MACHINE_ARN" ] || [ -z "$$SCHEDULE_NAME" ]; then \
+		echo "Missing Terraform outputs. Run 'make apply-demo' in this workspace first." >&2; \
+		exit 1; \
+	fi; \
 	SCHEDULE_INPUT=$$(aws scheduler get-schedule \
-		--name $$($(TF) output $(DEMO_VAR_FILE) -raw eventbridge_schedule_name) \
+		--name "$$SCHEDULE_NAME" \
 		--region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
 		--query 'Target.Input' --output text); \
+	echo "Starting Step Functions execution for $$STATE_MACHINE_ARN"; \
 	aws stepfunctions start-execution \
 		--state-machine-arn "$$STATE_MACHINE_ARN" \
 		--input "$$SCHEDULE_INPUT" \
@@ -134,12 +140,18 @@ run-pipeline-demo: ## Manually start the Step Functions workflow (demo)
 
 .PHONY: run-pipeline-prod
 run-pipeline-prod: ## Manually start the Step Functions workflow (prod)
-	@STATE_MACHINE_ARN=$$($(TF) output $(PROD_VAR_FILE) -raw step_function_arn); \
+	@STATE_MACHINE_ARN=$$($(TF) output -raw step_function_arn); \
+	SCHEDULE_NAME=$$($(TF) output -raw eventbridge_schedule_name); \
+	if [ -z "$$STATE_MACHINE_ARN" ] || [ -z "$$SCHEDULE_NAME" ]; then \
+		echo "Missing Terraform outputs. Run 'make apply-prod' in this workspace first." >&2; \
+		exit 1; \
+	fi; \
 	SCHEDULE_INPUT=$$(aws scheduler get-schedule \
-		--name $$($(TF) output $(PROD_VAR_FILE) -raw eventbridge_schedule_name) \
+		--name "$$SCHEDULE_NAME" \
 		--region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
 		--query 'Target.Input' --output text); \
+	echo "Starting Step Functions execution for $$STATE_MACHINE_ARN"; \
 	aws stepfunctions start-execution \
 		--state-machine-arn "$$STATE_MACHINE_ARN" \
 		--input "$$SCHEDULE_INPUT" \
