@@ -35,6 +35,16 @@ def _sanitize_execution_id(execution_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9\-_]", "-", execution_id)
 
 
+def _export_id_from_arn(export_arn: str) -> str:
+    return export_arn.rsplit("/", 1)[-1]
+
+
+def _raw_data_s3_path(raw_s3_path: str, export_arn: str) -> str:
+    """DynamoDB writes export files under AWSDynamoDB/{export-id}/data/."""
+    export_id = _export_id_from_arn(export_arn)
+    return f"{raw_s3_path.rstrip('/')}/AWSDynamoDB/{export_id}/data/"
+
+
 def _build_paths(
     raw_prefix: str,
     curated_prefix: str,
@@ -122,12 +132,14 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     result = {
         "export_arn": export_arn,
+        "export_id": _export_id_from_arn(export_arn),
         "logical_name": logical_name,
         "table_name": table_name,
         "table_arn": table_arn,
         "s3_bucket": s3_bucket,
         "raw_prefix": raw_s3_prefix,
         "raw_s3_path": raw_s3_path,
+        "raw_data_s3_path": _raw_data_s3_path(raw_s3_path, export_arn),
         "curated_prefix": curated_s3_prefix,
         "curated_s3_path": curated_s3_path,
         "export_date": export_date,

@@ -1,5 +1,6 @@
 resource "aws_s3_bucket" "analytics" {
-  bucket = var.analytics_bucket_name
+  bucket        = var.analytics_bucket_name
+  force_destroy = var.analytics_bucket_force_destroy
 }
 
 # DynamoDB export writes directly to S3 using the dynamodb.amazonaws.com service
@@ -94,7 +95,7 @@ resource "aws_s3_bucket_versioning" "analytics" {
   bucket = aws_s3_bucket.analytics.id
 
   versioning_configuration {
-    status = "Enabled"
+    status = var.enable_analytics_bucket_versioning ? "Enabled" : "Disabled"
   }
 }
 
@@ -112,6 +113,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "analytics" {
     expiration {
       days = var.raw_export_retention_days
     }
+
+    dynamic "noncurrent_version_expiration" {
+      for_each = var.enable_analytics_bucket_versioning ? [1] : []
+      content {
+        noncurrent_days = var.raw_export_retention_days
+      }
+    }
   }
 
   rule {
@@ -124,6 +132,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "analytics" {
 
     expiration {
       days = var.athena_results_retention_days
+    }
+
+    dynamic "noncurrent_version_expiration" {
+      for_each = var.enable_analytics_bucket_versioning ? [1] : []
+      content {
+        noncurrent_days = var.athena_results_retention_days
+      }
     }
   }
 
@@ -141,6 +156,31 @@ resource "aws_s3_bucket_lifecycle_configuration" "analytics" {
 
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
+    }
+
+    dynamic "noncurrent_version_expiration" {
+      for_each = var.enable_analytics_bucket_versioning ? [1] : []
+      content {
+        noncurrent_days = 7
+      }
+    }
+  }
+
+  dynamic "rule" {
+    for_each = var.enable_analytics_bucket_versioning ? [1] : []
+    content {
+      id     = "expire-noncurrent-versions-global"
+      status = "Enabled"
+
+      filter {}
+
+      noncurrent_version_expiration {
+        noncurrent_days = 1
+      }
+
+      expiration {
+        expired_object_delete_marker = true
+      }
     }
   }
 }

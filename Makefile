@@ -175,11 +175,31 @@ lambda-logs: ## Tail check-export Lambda logs
 		--region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
 
-.PHONY: glue-logs
-glue-logs: ## Tail Glue ETL job logs (last 30m)
-	aws logs tail /aws-glue/jobs/dynamodb-tableau-reporting-dev-dynamodb-to-parquet --since 30m \
+.PHONY: glue-status
+glue-status: ## Show latest Glue job runs and error messages
+	@JOB_NAME=$$($(TF) output -raw glue_job_name); \
+	echo "Glue job: $$JOB_NAME"; \
+	aws glue get-job-runs \
+		--job-name "$$JOB_NAME" \
+		--max-results 5 \
 		--region $(AWS_REGION) \
-		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'JobRuns[*].{RunId:Id,State:JobRunState,Started:StartedOn,Error:ErrorMessage}' \
+		--output json
+
+.PHONY: glue-logs
+glue-logs: glue-status ## Tail Glue logs (job log group + standard Glue groups)
+	@JOB_NAME=$$($(TF) output -raw glue_job_name); \
+	JOB_LOG_GROUP="/aws-glue/jobs/$$JOB_NAME"; \
+	echo "Tailing $$JOB_LOG_GROUP ..."; \
+	aws logs tail "$$JOB_LOG_GROUP" --since 2h --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) 2>/dev/null || true; \
+	echo "Tailing /aws-glue/jobs/error ..."; \
+	aws logs tail /aws-glue/jobs/error --since 2h --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) 2>/dev/null || true; \
+	echo "Tailing /aws-glue/jobs/output ..."; \
+	aws logs tail /aws-glue/jobs/output --since 2h --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) 2>/dev/null || true
 
 .PHONY: test
 test: validate seed-dry-run ## Run local validation checks (Terraform + seed dry-run)

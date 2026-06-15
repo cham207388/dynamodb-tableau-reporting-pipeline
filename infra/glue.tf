@@ -23,6 +23,8 @@ resource "aws_glue_job" "dynamodb_to_parquet" {
     "--job-language"                     = "python"
     "--enable-metrics"                   = "true"
     "--enable-continuous-cloudwatch-log" = "true"
+    "--continuous-log-logGroup"          = aws_cloudwatch_log_group.glue_job.name
+    "--continuous-log-logStreamPrefix"   = local.name_prefix
     "--TempDir"                          = "s3://${aws_s3_bucket.analytics.id}/${local.glue_temp_prefix}/"
     "--GLUE_DATABASE_NAME"               = aws_glue_catalog_database.analytics.name
   }
@@ -34,6 +36,7 @@ resource "aws_glue_job" "dynamodb_to_parquet" {
   depends_on = [
     aws_s3_object.glue_etl_script,
     aws_iam_role_policy.glue_s3_catalog,
+    aws_cloudwatch_log_group.glue_job,
   ]
 
   tags = {

@@ -24,6 +24,16 @@ logger.setLevel(LOG_LEVEL)
 dynamodb = boto3.client("dynamodb")
 
 
+def _export_id_from_arn(export_arn: str) -> str:
+    return export_arn.rsplit("/", 1)[-1]
+
+
+def _raw_data_s3_path(raw_s3_path: str, export_arn: str) -> str:
+    """DynamoDB writes export files under AWSDynamoDB/{export-id}/data/."""
+    export_id = _export_id_from_arn(export_arn)
+    return f"{raw_s3_path.rstrip('/')}/AWSDynamoDB/{export_id}/data/"
+
+
 def _json_safe(value: Any) -> Any:
     """Convert boto3 response values to JSON-serializable types for Lambda."""
     if isinstance(value, datetime):
@@ -56,8 +66,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     failure_code = export_description.get("FailureCode")
     failure_message = export_description.get("FailureMessage")
 
+    raw_s3_path = event.get("raw_s3_path")
     result = {
         "export_arn": export_arn,
+        "export_id": _export_id_from_arn(export_arn),
         "status": status,
         "failure_code": failure_code,
         "failure_message": failure_message,
@@ -66,7 +78,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "table_arn": event.get("table_arn"),
         "s3_bucket": event.get("s3_bucket"),
         "raw_prefix": event.get("raw_prefix"),
-        "raw_s3_path": event.get("raw_s3_path"),
+        "raw_s3_path": raw_s3_path,
+        "raw_data_s3_path": _raw_data_s3_path(raw_s3_path, export_arn) if raw_s3_path else None,
         "curated_prefix": event.get("curated_prefix"),
         "curated_s3_path": event.get("curated_s3_path"),
         "export_date": event.get("export_date"),

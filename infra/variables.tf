@@ -111,6 +111,18 @@ variable "analytics_bucket_name" {
   type        = string
 }
 
+variable "analytics_bucket_force_destroy" {
+  description = "Delete all bucket objects on terraform destroy so the bucket can be removed when non-empty."
+  type        = bool
+  default     = false
+}
+
+variable "enable_analytics_bucket_versioning" {
+  description = "Enable S3 object versioning on the analytics bucket. Disable for demo stacks to simplify destroy."
+  type        = bool
+  default     = true
+}
+
 variable "raw_export_retention_days" {
   description = "Number of days to retain raw DynamoDB exports in S3 before lifecycle expiration."
   type        = number

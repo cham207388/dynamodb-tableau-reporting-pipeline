@@ -80,7 +80,10 @@ resource "aws_iam_role_policy" "glue_s3_catalog" {
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws-glue/*"
+        Resource = [
+          "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws-glue/*",
+          "${aws_cloudwatch_log_group.glue_job.arn}:*",
+        ]
       }
     ]
   })

@@ -11,7 +11,9 @@ create_dynamodb_table         = false
 dynamodb_table_name           = "orders"
 dynamodb_table_arn            = "arn:aws:dynamodb:us-east-1:123456789012:table/orders"
 
-analytics_bucket_name         = "my-company-analytics-data-dev"
+analytics_bucket_name              = "my-company-analytics-data-dev"
+analytics_bucket_force_destroy     = true
+enable_analytics_bucket_versioning = false
 
 export_format                 = "DYNAMODB_JSON"
 export_schedule_expression    = "cron(0 7 * * ? *)"

@@ -37,6 +37,7 @@
               "s3_bucket.$": "$.Payload.s3_bucket",
               "raw_prefix.$": "$.Payload.raw_prefix",
               "raw_s3_path.$": "$.Payload.raw_s3_path",
+              "raw_data_s3_path.$": "$.Payload.raw_data_s3_path",
               "curated_prefix.$": "$.Payload.curated_prefix",
               "curated_s3_path.$": "$.Payload.curated_s3_path",
               "export_date.$": "$.Payload.export_date",
@@ -87,6 +88,7 @@
               "s3_bucket.$": "$.Payload.s3_bucket",
               "raw_prefix.$": "$.Payload.raw_prefix",
               "raw_s3_path.$": "$.Payload.raw_s3_path",
+              "raw_data_s3_path.$": "$.Payload.raw_data_s3_path",
               "curated_prefix.$": "$.Payload.curated_prefix",
               "curated_s3_path.$": "$.Payload.curated_s3_path",
               "export_date.$": "$.Payload.export_date",
@@ -130,7 +132,7 @@
             "Parameters": {
               "JobName": "${glue_job_name}",
               "Arguments": {
-                "--RAW_S3_PATH.$": "$.export.raw_s3_path",
+                "--RAW_S3_PATH.$": "$.export.raw_data_s3_path",
                 "--CURATED_S3_PATH.$": "$.export.curated_s3_path",
                 "--TABLE_NAME.$": "$.export.table_name",
                 "--LOGICAL_NAME.$": "$.export.logical_name",

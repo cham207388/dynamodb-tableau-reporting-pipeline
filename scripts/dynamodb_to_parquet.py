@@ -10,14 +10,13 @@ Job parameters:
   --EXPORT_FORMAT
   --GLUE_DATABASE_NAME
 
-Customize SCHEMA_MAPPINGS and transform_for_logical_name() for production schemas.
+Customize SCHEMA_MAPPINGS for production schemas.
 """
 
 from __future__ import annotations
 
 import json
 import sys
-from typing import Any
 
 from awsglue.context import GlueContext
 from awsglue.job import Job
@@ -25,16 +24,9 @@ from awsglue.utils import getResolvedOptions
 from pyspark.context import SparkContext
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import (
-    BooleanType,
-    DoubleType,
-    StringType,
-    StructField,
-    StructType,
-)
+from pyspark.sql.types import BooleanType, DoubleType, StringType
 
 # TODO: Add ION export support when export_format = ION.
-# DynamoDB ION exports require a different reader; start with DYNAMODB_JSON.
 
 REQUIRED_ARGS = [
     "JOB_NAME",
@@ -115,80 +107,69 @@ SCHEMA_MAPPINGS: dict[str, list[tuple[str, str]]] = {
 }
 
 
-def _spark_type(type_name: str):
-    mapping = {
-        "string": StringType(),
-        "double": DoubleType(),
-        "boolean": BooleanType(),
-    }
-    return mapping.get(type_name, StringType())
+def resolve_export_data_path(raw_s3_path: str) -> str:
+    """
+    Resolve the DynamoDB export data directory.
 
-
-def flatten_dynamodb_attribute(column_name: str):
-    """Extract a scalar DynamoDB attribute from typed JSON (S, N, BOOL, NULL, M, L, SS, NS)."""
-    col = F.col(column_name)
-    return F.coalesce(
-        col.getField("S"),
-        col.getField("N"),
-        F.when(col.getField("BOOL").isNotNull(), col.getField("BOOL").cast("string")),
-        F.when(col.getField("M").isNotNull(), F.to_json(col.getField("M"))),
-        F.when(col.getField("L").isNotNull(), F.to_json(col.getField("L"))),
-        F.when(col.getField("SS").isNotNull(), F.to_json(col.getField("SS"))),
-        F.when(col.getField("NS").isNotNull(), F.to_json(col.getField("NS"))),
-    )
+    Accepts either the export root (s3://.../execution_id=...) or the resolved
+    data path (s3://.../AWSDynamoDB/{export-id}/data/).
+    """
+    path = raw_s3_path.rstrip("/")
+    if "/AWSDynamoDB/" in path and path.endswith("/data"):
+        return path + "/"
+    if "/AWSDynamoDB/" in path and path.endswith("/data/"):
+        return path
+    return path + "/AWSDynamoDB/*/data/"
 
 
 def read_dynamodb_json_export(glue_context: GlueContext, raw_s3_path: str) -> DataFrame:
-    """Read DynamoDB export JSON files from the AWSDynamoDB/data/ path."""
-    data_path = raw_s3_path.rstrip("/") + "/AWSDynamoDB/data/"
-    return glue_context.spark_session.read.json(data_path)
+    """Read DynamoDB export JSON files from AWSDynamoDB/{export-id}/data/."""
+    data_path = resolve_export_data_path(raw_s3_path)
+    dynamic_frame = glue_context.create_dynamic_frame.from_options(
+        connection_type="s3",
+        connection_options={"paths": [data_path], "recurse": True},
+        format="json",
+        format_options={"multiline": False},
+    )
+    return dynamic_frame.toDF()
 
 
-def flatten_item_columns(df: DataFrame) -> DataFrame:
-    """Flatten top-level DynamoDB Item attributes into plain columns."""
+def typed_dynamodb_attribute(attribute_column: F.Column, type_name: str) -> F.Column:
+    """Extract a scalar value from a DynamoDB typed attribute struct (S/N/BOOL/...)."""
+    if type_name == "boolean":
+        return attribute_column.getField("BOOL").cast(BooleanType())
+    if type_name == "double":
+        return attribute_column.getField("N").cast(DoubleType())
+    return F.coalesce(
+        attribute_column.getField("S"),
+        attribute_column.getField("N").cast("string"),
+        F.when(attribute_column.getField("BOOL").isNotNull(), attribute_column.getField("BOOL").cast("string")),
+        F.when(attribute_column.getField("M").isNotNull(), F.to_json(attribute_column.getField("M"))),
+        F.when(attribute_column.getField("L").isNotNull(), F.to_json(attribute_column.getField("L"))),
+    ).cast(StringType())
+
+
+def transform_dynamodb_export(df: DataFrame, logical_name: str, export_date: str) -> DataFrame:
+    """Map DynamoDB Item attributes to curated reporting columns."""
     if "Item" not in df.columns:
         raise ValueError("Expected DynamoDB export records with an Item column")
 
-    item_schema = df.schema["Item"].dataType
-    if not hasattr(item_schema, "fieldNames"):
-        raise ValueError("Unable to infer Item schema from DynamoDB export")
-
-    flattened_exprs = [
-        flatten_dynamodb_attribute(f"Item.{field_name}").alias(field_name)
-        for field_name in item_schema.fieldNames()
-    ]
-    return df.select(*flattened_exprs)
-
-
-def cast_column(column: F.Column, type_name: str) -> F.Column:
-    if type_name == "double":
-        return column.cast(DoubleType())
-    if type_name == "boolean":
-        return column.cast(BooleanType())
-    return column.cast(StringType())
-
-
-def transform_for_logical_name(df: DataFrame, logical_name: str, export_date: str) -> DataFrame:
-    """
-    Apply table-specific schema mapping for the sample dataset.
-    Add new logical_name blocks here for production tables.
-    """
     if logical_name in SCHEMA_MAPPINGS:
-        available_columns = set(df.columns)
-        select_exprs = []
-        for name, type_name in SCHEMA_MAPPINGS[logical_name]:
-            if name in available_columns:
-                select_exprs.append(cast_column(F.col(name), type_name).alias(name))
-            else:
-                select_exprs.append(F.lit(None).cast(_spark_type(type_name)).alias(name))
+        select_exprs = [
+            typed_dynamodb_attribute(F.col("Item").getField(name), type_name).alias(name)
+            for name, type_name in SCHEMA_MAPPINGS[logical_name]
+        ]
         select_exprs.append(F.lit(export_date).alias("export_date"))
         return df.select(*select_exprs)
 
-    # Generic fallback: keep all flattened columns and add export_date.
-    # Production reporting usually needs explicit schema governance.
-    generic_cols = [F.col(c).cast(StringType()).alias(c) for c in df.columns]
-    generic_cols.append(F.lit(export_date).alias("export_date"))
-    return df.select(*generic_cols)
+    # Generic fallback for custom tables: flatten all discovered Item attributes.
+    item_fields = df.schema["Item"].dataType.fieldNames()
+    select_exprs = [
+        typed_dynamodb_attribute(F.col("Item").getField(field_name), "string").alias(field_name)
+        for field_name in item_fields
+    ]
+    select_exprs.append(F.lit(export_date).alias("export_date"))
+    return df.select(*select_exprs)
 
 
 def main() -> None:
@@ -196,7 +177,6 @@ def main() -> None:
 
     sc = SparkContext()
     glue_context = GlueContext(sc)
-    spark = glue_context.spark_session
     job = Job(glue_context)
     job.init(args["JOB_NAME"], args)
 
@@ -225,16 +205,13 @@ def main() -> None:
 
     raw_df = read_dynamodb_json_export(glue_context, raw_s3_path)
     if raw_df.rdd.isEmpty():
-        raise ValueError(f"No DynamoDB export records found under {raw_s3_path}AWSDynamoDB/data/")
+        data_path = resolve_export_data_path(raw_s3_path)
+        raise ValueError(f"No DynamoDB export records found under {data_path}")
 
-    flattened_df = flatten_item_columns(raw_df)
-
-    # Add business-specific transformations in transform_for_logical_name().
-    curated_df = transform_for_logical_name(flattened_df, logical_name, export_date)
+    curated_df = transform_dynamodb_export(raw_df, logical_name, export_date)
 
     # CURATED_S3_PATH already includes export_date=YYYY-MM-DD; do not partitionBy again.
-    output_path = curated_s3_path.rstrip("/")
-    curated_df.write.mode("overwrite").parquet(output_path)
+    curated_df.write.mode("overwrite").parquet(curated_s3_path.rstrip("/"))
 
     print(f"Wrote curated Parquet to {curated_s3_path}")
     job.commit()
