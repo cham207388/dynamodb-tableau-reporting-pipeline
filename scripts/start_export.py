@@ -72,6 +72,9 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     if not execution_id:
         execution_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     execution_id = _sanitize_execution_id(str(execution_id))
+    # Keep the S3 prefix short; full Step Functions execution ARNs are unnecessarily long.
+    if len(execution_id) > 128:
+        execution_id = execution_id[-128:]
 
     raw_s3_prefix, curated_s3_prefix, raw_s3_path, curated_s3_path = _build_paths(
         raw_prefix, curated_prefix, export_date, execution_id, s3_bucket
@@ -82,7 +85,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "S3Bucket": s3_bucket,
         "S3Prefix": raw_s3_prefix,
         "ExportFormat": export_format,
-        "ExportType": "FULL",
+        "ExportType": "FULL_EXPORT",
+        "S3SseAlgorithm": "AES256",
     }
 
     logger.info(
@@ -101,13 +105,20 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
         response = dynamodb.export_table_to_point_in_time(**export_kwargs)
     except ClientError as exc:
-        error_code = exc.response.get("Error", {}).get("Code", "")
-        # Export may already be in progress for the same table; surface clearly.
+        error = exc.response.get("Error", {})
+        error_code = error.get("Code", "Unknown")
+        error_message = error.get("Message", str(exc))
         logger.exception("Failed to start DynamoDB export for %s", table_name)
-        raise RuntimeError(f"Failed to start export for {table_name}: {error_code}") from exc
+        raise RuntimeError(
+            f"Failed to start export for {table_name}: {error_code} - {error_message}"
+        ) from exc
 
     export_description = response.get("ExportDescription", {})
     export_arn = export_description.get("ExportArn")
+    if not export_arn:
+        raise RuntimeError(
+            f"DynamoDB export started for {table_name} but ExportArn was not returned"
+        )
 
     result = {
         "export_arn": export_arn,

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import boto3
@@ -22,6 +24,15 @@ logger.setLevel(LOG_LEVEL)
 dynamodb = boto3.client("dynamodb")
 
 
+def _json_safe(value: Any) -> Any:
+    """Convert boto3 response values to JSON-serializable types for Lambda."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return int(value) if value % 1 == 0 else float(value)
+    return value
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     logger.info("Received event: %s", json.dumps(event))
 
@@ -32,8 +43,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     try:
         response = dynamodb.describe_export(ExportArn=export_arn)
     except ClientError as exc:
+        error = exc.response.get("Error", {})
+        error_code = error.get("Code", "Unknown")
+        error_message = error.get("Message", str(exc))
         logger.exception("Failed to describe export %s", export_arn)
-        raise RuntimeError(f"Failed to describe export: {export_arn}") from exc
+        raise RuntimeError(
+            f"Failed to describe export {export_arn}: {error_code} - {error_message}"
+        ) from exc
 
     export_description = response.get("ExportDescription", {})
     status = export_description.get("ExportStatus", "UNKNOWN")
@@ -56,15 +72,21 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "export_date": event.get("export_date"),
         "export_format": event.get("export_format"),
         "glue_database_name": event.get("glue_database_name"),
-        "export_time": export_description.get("ExportTime"),
-        "item_count": export_description.get("ItemCount"),
-        "billed_size_bytes": export_description.get("BilledSizeBytes"),
+        "export_time": _json_safe(export_description.get("ExportTime")),
+        "item_count": _json_safe(export_description.get("ItemCount")),
+        "billed_size_bytes": _json_safe(export_description.get("BilledSizeBytes")),
     }
 
-    logger.info("Export status for %s: %s", export_arn, status)
+    logger.info(
+        "Export status for %s (%s): %s",
+        event.get("table_name"),
+        export_arn,
+        status,
+    )
 
     if status == "FAILED":
         reason = failure_message or failure_code or "Unknown export failure"
-        raise RuntimeError(f"DynamoDB export failed: {reason}")
+        logger.error("DynamoDB export failed for %s: %s", event.get("table_name"), reason)
 
+    # Return status to Step Functions; Choice state routes FAILED/COMPLETED/IN_PROGRESS.
     return result

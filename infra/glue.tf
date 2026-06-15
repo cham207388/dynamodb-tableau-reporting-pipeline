@@ -10,7 +10,7 @@ resource "aws_glue_job" "dynamodb_to_parquet" {
   glue_version      = var.glue_version
   worker_type       = var.glue_worker_type
   number_of_workers = var.glue_number_of_workers
-  timeout           = 60
+  timeout           = 120
   max_retries       = 1
 
   command {

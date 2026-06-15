@@ -40,13 +40,14 @@ resource "aws_iam_role_policy" "lambda_export" {
         Effect = "Allow"
         Action = [
           "s3:PutObject",
+          "s3:PutObjectAcl",
           "s3:AbortMultipartUpload",
           "s3:ListBucket",
           "s3:GetBucketLocation"
         ]
         Resource = [
           aws_s3_bucket.analytics.arn,
-          "${aws_s3_bucket.analytics.arn}/${local.raw_prefix}/*"
+          "${aws_s3_bucket.analytics.arn}/*",
         ]
       },
       {

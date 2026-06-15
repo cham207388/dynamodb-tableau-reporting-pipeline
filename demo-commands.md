@@ -76,6 +76,9 @@ Skip if you already ran `make demo-setup`.
 
 ```bash
 make check-demo-tables
+```
+
+```bash
 make seed
 ```
 
@@ -164,7 +167,7 @@ make destroy-demo
 |---------|-----|
 | Bucket name already taken | Choose a different `analytics_bucket_name` |
 | Seed fails: table not found | Run `make apply-demo` first |
-| Pipeline fails: PITR | Sample tables enable PITR automatically; re-apply if needed |
+| Pipeline fails at StartExport | Missing S3 export permissions | Run `make apply-demo` after pulling latest fixes; verify PITR is enabled |
 | No Athena tables | Wait for Glue crawlers to finish after pipeline run |
 | Wrong AWS account | Set `AWS_PROFILE` before running commands |
 

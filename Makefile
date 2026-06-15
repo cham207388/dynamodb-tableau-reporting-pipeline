@@ -56,19 +56,19 @@ plan-prod: init ## Plan production stack
 
 .PHONY: apply-demo
 apply-demo: init ## Apply demo stack
-	$(TF) apply $(DEMO_VAR_FILE)
+	$(TF) apply $(DEMO_VAR_FILE) --auto-approve
 
 .PHONY: apply-prod
 apply-prod: init ## Apply production stack
-	$(TF) apply $(PROD_VAR_FILE)
+	$(TF) apply $(PROD_VAR_FILE) --auto-approve
 
 .PHONY: destroy-demo
 destroy-demo: init ## Destroy demo stack
-	$(TF) destroy $(DEMO_VAR_FILE)
+	$(TF) destroy $(DEMO_VAR_FILE) --auto-approve
 
 .PHONY: destroy-prod
 destroy-prod: init ## Destroy production stack
-	$(TF) destroy $(PROD_VAR_FILE)
+	$(TF) destroy $(PROD_VAR_FILE) --auto-approve
 
 .PHONY: output-demo
 output-demo: ## Show Terraform outputs for demo stack (reads from Terraform state)
@@ -168,6 +168,18 @@ check-demo-tables: ## Verify demo DynamoDB tables exist
 			$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
 			--query 'Table.TableStatus' --output text; \
 	done
+
+.PHONY: lambda-logs
+lambda-logs: ## Tail check-export Lambda logs
+	aws logs tail /aws/lambda/dynamodb-tableau-reporting-dev-check-export --since 30m \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
+
+.PHONY: glue-logs
+glue-logs: ## Tail Glue ETL job logs (last 30m)
+	aws logs tail /aws-glue/jobs/dynamodb-tableau-reporting-dev-dynamodb-to-parquet --since 30m \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
 
 .PHONY: test
 test: validate seed-dry-run ## Run local validation checks (Terraform + seed dry-run)

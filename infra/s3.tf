@@ -2,6 +2,73 @@ resource "aws_s3_bucket" "analytics" {
   bucket = var.analytics_bucket_name
 }
 
+# DynamoDB export writes directly to S3 using the dynamodb.amazonaws.com service
+# principal. The caller (Lambda) also needs matching S3 IAM permissions.
+data "aws_iam_policy_document" "dynamodb_export" {
+  statement {
+    sid    = "AllowDynamoDBExportListBucket"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["dynamodb.amazonaws.com"]
+    }
+
+    actions = ["s3:ListBucket"]
+
+    resources = [aws_s3_bucket.analytics.arn]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${local.raw_prefix}/*"]
+    }
+  }
+
+  statement {
+    sid    = "AllowDynamoDBExportToRawPrefix"
+    effect = "Allow"
+
+    principals {
+      type        = "Service"
+      identifiers = ["dynamodb.amazonaws.com"]
+    }
+
+    actions = [
+      "s3:PutObject",
+      "s3:PutObjectAcl",
+      "s3:AbortMultipartUpload",
+    ]
+
+    resources = ["${aws_s3_bucket.analytics.arn}/${local.raw_prefix}/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values = [
+        "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/*",
+      ]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "dynamodb_export" {
+  bucket = aws_s3_bucket.analytics.id
+  policy = data.aws_iam_policy_document.dynamodb_export.json
+}
+
 resource "aws_s3_bucket_public_access_block" "analytics" {
   bucket = aws_s3_bucket.analytics.id
 

@@ -127,16 +127,14 @@ def _spark_type(type_name: str):
 def flatten_dynamodb_attribute(column_name: str):
     """Extract a scalar DynamoDB attribute from typed JSON (S, N, BOOL, NULL, M, L, SS, NS)."""
     col = F.col(column_name)
-    return (
-        F.when(col.getField("S").isNotNull(), col.getField("S"))
-        .when(col.getField("N").isNotNull(), col.getField("N"))
-        .when(col.getField("BOOL").isNotNull(), col.getField("BOOL"))
-        .when(col.getField("NULL").isNotNull(), F.lit(None))
-        .when(col.getField("M").isNotNull(), F.to_json(col.getField("M")))
-        .when(col.getField("L").isNotNull(), F.to_json(col.getField("L")))
-        .when(col.getField("SS").isNotNull(), F.to_json(col.getField("SS")))
-        .when(col.getField("NS").isNotNull(), F.to_json(col.getField("NS")))
-        .otherwise(F.lit(None))
+    return F.coalesce(
+        col.getField("S"),
+        col.getField("N"),
+        F.when(col.getField("BOOL").isNotNull(), col.getField("BOOL").cast("string")),
+        F.when(col.getField("M").isNotNull(), F.to_json(col.getField("M"))),
+        F.when(col.getField("L").isNotNull(), F.to_json(col.getField("L"))),
+        F.when(col.getField("SS").isNotNull(), F.to_json(col.getField("SS"))),
+        F.when(col.getField("NS").isNotNull(), F.to_json(col.getField("NS"))),
     )
 
 
@@ -176,10 +174,13 @@ def transform_for_logical_name(df: DataFrame, logical_name: str, export_date: st
     Add new logical_name blocks here for production tables.
     """
     if logical_name in SCHEMA_MAPPINGS:
-        select_exprs = [
-            cast_column(F.col(name), type_name).alias(name)
-            for name, type_name in SCHEMA_MAPPINGS[logical_name]
-        ]
+        available_columns = set(df.columns)
+        select_exprs = []
+        for name, type_name in SCHEMA_MAPPINGS[logical_name]:
+            if name in available_columns:
+                select_exprs.append(cast_column(F.col(name), type_name).alias(name))
+            else:
+                select_exprs.append(F.lit(None).cast(_spark_type(type_name)).alias(name))
         select_exprs.append(F.lit(export_date).alias("export_date"))
         return df.select(*select_exprs)
 
@@ -223,16 +224,17 @@ def main() -> None:
     )
 
     raw_df = read_dynamodb_json_export(glue_context, raw_s3_path)
+    if raw_df.rdd.isEmpty():
+        raise ValueError(f"No DynamoDB export records found under {raw_s3_path}AWSDynamoDB/data/")
+
     flattened_df = flatten_item_columns(raw_df)
 
     # Add business-specific transformations in transform_for_logical_name().
     curated_df = transform_for_logical_name(flattened_df, logical_name, export_date)
 
-    (
-        curated_df.write.mode("overwrite")
-        .partitionBy("export_date")
-        .parquet(curated_s3_path.rstrip("/"))
-    )
+    # CURATED_S3_PATH already includes export_date=YYYY-MM-DD; do not partitionBy again.
+    output_path = curated_s3_path.rstrip("/")
+    curated_df.write.mode("overwrite").parquet(output_path)
 
     print(f"Wrote curated Parquet to {curated_s3_path}")
     job.commit()

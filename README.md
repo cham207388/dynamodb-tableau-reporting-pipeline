@@ -217,7 +217,7 @@ aws dynamodb describe-continuous-backups --table-name dev-reporting-orders
 
 ## How PITR Export Works
 
-`ExportTableToPointInTime` creates a full export snapshot from DynamoDB backups without consuming table read capacity for reporting queries. This project uses `ExportType = FULL` for the initial implementation.
+`ExportTableToPointInTime` creates a full export snapshot from DynamoDB backups without consuming table read capacity for reporting queries. This project uses `ExportType = FULL_EXPORT` for the initial implementation.
 
 Incremental exports can be added later for larger tables.
 

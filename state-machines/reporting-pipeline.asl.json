@@ -5,7 +5,7 @@
     "ProcessReportingTables": {
       "Type": "Map",
       "ItemsPath": "$.reporting_tables",
-      "MaxConcurrency": 2,
+      "MaxConcurrency": 1,
       "Parameters": {
         "table.$": "$$.Map.Item.Value",
         "s3_bucket.$": "$.s3_bucket",
@@ -65,6 +65,19 @@
               "FunctionName": "${check_export_lambda_arn}",
               "Payload.$": "$.export"
             },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }
+            ],
             "ResultSelector": {
               "export_arn.$": "$.Payload.export_arn",
               "status.$": "$.Payload.status",
@@ -102,6 +115,11 @@
                 "Variable": "$.export.status",
                 "StringEquals": "IN_PROGRESS",
                 "Next": "WaitForExport"
+              },
+              {
+                "Variable": "$.export.status",
+                "StringEquals": "FAILED",
+                "Next": "ExportFailed"
               }
             ],
             "Default": "ExportFailed"
@@ -175,6 +193,21 @@
                 "Variable": "$.glue_status.JobRun.JobRunState",
                 "StringEquals": "STOPPING",
                 "Next": "WaitForGlueJob"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "FAILED",
+                "Next": "GlueJobFailed"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "ERROR",
+                "Next": "GlueJobFailed"
+              },
+              {
+                "Variable": "$.glue_status.JobRun.JobRunState",
+                "StringEquals": "TIMEOUT",
+                "Next": "GlueJobFailed"
               }
             ],
             "Default": "GlueJobFailed"
@@ -226,7 +259,7 @@
           "GlueJobFailed": {
             "Type": "Fail",
             "Error": "GlueJobFailed",
-            "Cause": "Glue ETL job did not succeed"
+            "CausePath": "$.glue_status.JobRun.ErrorMessage"
           }
         }
       },
