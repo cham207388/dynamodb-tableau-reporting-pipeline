@@ -1,5 +1,6 @@
 resource "aws_athena_workgroup" "reporting" {
-  name = var.athena_workgroup_name
+  name          = var.athena_workgroup_name
+  force_destroy = var.athena_workgroup_force_destroy
 
   configuration {
     enforce_workgroup_configuration    = true

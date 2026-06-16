@@ -209,6 +209,12 @@ variable "athena_workgroup_name" {
   type        = string
 }
 
+variable "athena_workgroup_force_destroy" {
+  description = "Delete the Athena workgroup and its named queries/history on terraform destroy."
+  type        = bool
+  default     = false
+}
+
 # ------------------------------------------------------------------------------
 # Tableau IAM variables
 # ------------------------------------------------------------------------------

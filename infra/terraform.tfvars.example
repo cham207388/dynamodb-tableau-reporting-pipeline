@@ -26,7 +26,8 @@ glue_worker_type              = "G.1X"
 glue_number_of_workers        = 2
 enable_glue_crawler           = true
 
-athena_workgroup_name         = "tableau-reporting-dev"
+athena_workgroup_name          = "tableau-reporting-dev"
+athena_workgroup_force_destroy = true
 
 create_tableau_iam_user       = false
 tableau_iam_user_name         = "tableau-athena-dev"

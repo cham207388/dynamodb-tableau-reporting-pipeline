@@ -28,7 +28,7 @@ resource "aws_iam_role_policy" "glue_s3_catalog" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "S3ReadRawAndScripts"
+        Sid    = "S3ReadRawScriptsAndCurated"
         Effect = "Allow"
         Action = [
           "s3:GetObject",
@@ -37,7 +37,8 @@ resource "aws_iam_role_policy" "glue_s3_catalog" {
         Resource = [
           aws_s3_bucket.analytics.arn,
           "${aws_s3_bucket.analytics.arn}/${local.raw_prefix}/*",
-          "${aws_s3_bucket.analytics.arn}/${local.scripts_prefix}/*"
+          "${aws_s3_bucket.analytics.arn}/${local.scripts_prefix}/*",
+          "${aws_s3_bucket.analytics.arn}/${local.curated_prefix}/*",
         ]
       },
       {

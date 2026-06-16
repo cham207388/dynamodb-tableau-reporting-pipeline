@@ -62,8 +62,22 @@ apply-demo: init ## Apply demo stack
 apply-prod: init ## Apply production stack
 	$(TF) apply $(PROD_VAR_FILE) --auto-approve
 
+.PHONY: prepare-destroy-demo
+prepare-destroy-demo: init ## Apply force_destroy flags on S3 bucket and Athena workgroup before teardown
+	$(TF) apply $(DEMO_VAR_FILE) -auto-approve \
+		-target=aws_s3_bucket.analytics \
+		-target=aws_athena_workgroup.reporting
+
+.PHONY: empty-demo-bucket
+empty-demo-bucket: ## Delete all objects from the demo analytics bucket (ignore if missing)
+	@BUCKET=$$($(TF) output -raw analytics_bucket_name 2>/dev/null || \
+	  grep -E '^\s*analytics_bucket_name\s*=' $(INFRA_DIR)/$(DEMO_TFVARS) | head -1 | sed -E 's/.*=\s*"([^"]+)".*/\1/'); \
+	echo "Force-emptying s3://$$BUCKET ..."; \
+	aws s3 rb "s3://$$BUCKET" --force --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) 2>/dev/null || true
+
 .PHONY: destroy-demo
-destroy-demo: init ## Destroy demo stack
+destroy-demo: prepare-destroy-demo empty-demo-bucket ## Destroy demo stack
 	$(TF) destroy $(DEMO_VAR_FILE) --auto-approve
 
 .PHONY: destroy-prod
@@ -174,6 +188,38 @@ lambda-logs: ## Tail check-export Lambda logs
 	aws logs tail /aws/lambda/dynamodb-tableau-reporting-dev-check-export --since 30m \
 		--region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
+
+.PHONY: catalog-status
+catalog-status: ## Verify Glue database, crawlers, and catalog tables
+	@DB=$$($(TF) output -raw glue_database_name); \
+	echo "Glue database: $$DB"; \
+	echo ""; \
+	echo "Database metadata:"; \
+	aws glue get-database --name "$$DB" --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'Database.{Name:Name,Location:LocationUri}' --output table 2>&1 || echo "Database not found."; \
+	echo ""; \
+	echo "Catalog tables:"; \
+	aws glue get-tables --database-name "$$DB" --region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'TableList[*].{Name:Name,Location:StorageDescriptor.Location}' --output table; \
+	echo ""; \
+	echo "Crawler status:"; \
+	for name in $$($(TF) output -json glue_crawler_names | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do \
+		aws glue get-crawler --name "$$name" --region $(AWS_REGION) \
+			$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+			--query 'Crawler.{Name:Name,State:State,LastCrawl:LastCrawl.Status,Error:LastCrawl.ErrorMessage}' \
+			--output table; \
+	done
+
+.PHONY: run-crawlers
+run-crawlers: ## Start all Glue crawlers to register curated Parquet in the catalog
+	@for name in $$($(TF) output -json glue_crawler_names | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do \
+		echo "Starting crawler $$name ..."; \
+		aws glue start-crawler --name "$$name" --region $(AWS_REGION) \
+			$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) || true; \
+	done
+	@echo "Crawlers started. Wait ~1-2 min, then run: make catalog-status"
 
 .PHONY: pipeline-status
 pipeline-status: ## Show recent Step Functions executions and latest run details

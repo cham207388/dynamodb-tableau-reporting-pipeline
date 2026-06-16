@@ -1,10 +1,12 @@
 # Demo Commands
 
-Step-by-step commands to run the demo end-to-end. Run these from the project root.
+Step-by-step commands to run the demo end-to-end. Run these from the **project root**.
+
+For sample Athena SQL, see [infra/athena-queries.md](infra/athena-queries.md).
 
 ## Prerequisites
 
-- Terraform >= 1.6
+- Terraform >= 1.14
 - AWS CLI configured (`aws sts get-caller-identity` works)
 - Python 3.10+
 - `make`
@@ -18,9 +20,47 @@ export AWS_REGION=us-east-1
 
 ---
 
+## Fresh start (destroy and redeploy)
+
+Use this when you want a clean slate:
+
+```bash
+make destroy-demo
+make apply-demo
+make seed
+make run-pipeline-demo
+```
+
+If destroy fails with **BucketNotEmpty** or **Athena WorkGroup is not empty**, run:
+
+```bash
+make destroy-demo
+```
+
+`destroy-demo` automatically applies `force_destroy` on the S3 bucket and Athena workgroup, empties the bucket, then destroys the stack.
+
+Manual fallback:
+
+```bash
+make prepare-destroy-demo
+make empty-demo-bucket
+make destroy-demo
+```
+
+Or force-empty the bucket only:
+
+```bash
+aws s3 rb s3://dynamodb-tableau-reporting-demo-dev --force
+make destroy-demo
+```
+
+> Demo tfvars already set `analytics_bucket_force_destroy = true` and disable S3 versioning for easier teardown.
+
+---
+
 ## 1. Configure
 
-Edit `infra/terraform.demo.tfvars` and set a **globally unique** bucket name:
+Edit `infra/terraform.demo.tfvars` and set a **globally unique** bucket name if needed:
 
 ```hcl
 analytics_bucket_name = "your-unique-demo-bucket-name"
@@ -36,7 +76,7 @@ Run once before your first plan/apply (or after cloning the repo):
 make init
 ```
 
-> Note: `make plan-demo` and `make apply-demo` also run `init` automatically, but running it explicitly is useful on first setup.
+> `make plan-demo` and `make apply-demo` also run `init` automatically.
 
 ---
 
@@ -51,18 +91,11 @@ make test
 ## 4. Deploy infrastructure
 
 ```bash
-make init        # skip if already run
-```
-
-```bash
 make plan-demo
-```
-
-```bash
 make apply-demo
 ```
 
-Or combine deploy + seed in one step (skip to step 5 if you use this):
+Or deploy + seed in one step:
 
 ```bash
 make demo-setup
@@ -76,13 +109,10 @@ Skip if you already ran `make demo-setup`.
 
 ```bash
 make check-demo-tables
-```
-
-```bash
 make seed
 ```
 
-For a smaller dataset:
+Smaller dataset for quicker runs:
 
 ```bash
 make seed-small
@@ -96,43 +126,80 @@ make seed-small
 make run-pipeline-demo
 ```
 
-This starts the Step Functions workflow manually. The daily schedule will also run automatically at 7:00 AM UTC.
+This starts **one** Step Functions execution that processes **all six tables sequentially** (export → Glue ETL → crawler per table).
 
-Monitor progress in the AWS Console:
+**Expect ~45–75 minutes** for the full run (export polling is 300s per check; six tables run one at a time).
+
+Monitor from the terminal:
+
+```bash
+make pipeline-status   # Step Functions: RUNNING / SUCCEEDED / FAILED
+make glue-status       # Glue ETL job runs and errors
+make lambda-logs       # Export Lambda logs
+```
+
+Or in the AWS Console:
 
 - **Step Functions** → `dynamodb-tableau-reporting-dev-reporting-pipeline`
 - **Glue** → ETL job runs
-- **Glue** → Crawlers (if enabled)
+- **Glue** → Crawlers
 
 ---
 
-## 7. Verify outputs
+## 7. Verify Glue catalog (before Athena)
+
+Athena reads tables from the Glue Data Catalog. Parquet in S3 alone is not enough.
 
 ```bash
-make output-demo
+make catalog-status
 ```
 
-Example Athena query (replace database name if needed):
+You should see **6 tables** (`customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`) and crawlers with `LastCrawl` = `SUCCEEDED`.
+
+If tables are missing after the pipeline succeeds:
+
+```bash
+make run-crawlers
+# wait ~1–2 minutes
+make catalog-status
+```
+
+---
+
+## 8. Query in Athena
+
+1. Open **Amazon Athena** → Query editor.
+2. Select workgroup **`tableau-reporting-dev`** (not `primary` — this avoids the “set up query result location” banner).
+3. Select database **`analytics_dev`**.
+4. Confirm six tables appear in the left panel.
+
+First query:
 
 ```sql
 SELECT *
-FROM analytics_dev.orders
-WHERE export_date = (SELECT MAX(export_date) FROM analytics_dev.orders)
+FROM customers
+WHERE export_date = (SELECT MAX(export_date) FROM customers)
 LIMIT 10;
 ```
 
-Run in the Athena console using workgroup `tableau-reporting-dev`.
+Click **Run**. You should see rows returned.
+
+More queries: [infra/athena-queries.md](infra/athena-queries.md)
+
+```bash
+make output-demo   # bucket name, workgroup, database, etc.
+```
 
 ---
 
-## 8. Connect Tableau (optional)
+## 9. Connect Tableau (optional)
 
 1. Open Tableau → **Amazon Athena** connector
 2. Region: `us-east-1` (or your configured region)
 3. Workgroup: `tableau-reporting-dev`
-4. Staging directory: `s3://<your-bucket>/athena-results/`
+4. Staging directory: `s3://<your-bucket>/athena-results/` (from `make output-demo`)
 5. Database: `analytics_dev`
-6. Use tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
+6. Tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
 
 Attach the IAM policy from `make output-demo` → `tableau_policy_arn` to your Tableau user/role.
 
@@ -148,8 +215,14 @@ Attach the IAM policy from `make output-demo` → `tableau_policy_arn` to your T
 | Deploy + seed | `make demo-setup` |
 | Seed only | `make seed` |
 | Run pipeline | `make run-pipeline-demo` |
+| Pipeline status | `make pipeline-status` |
+| Glue job status | `make glue-status` |
+| Glue logs | `make glue-logs` |
+| Catalog + crawlers | `make catalog-status` |
+| Re-run crawlers | `make run-crawlers` |
 | Show outputs | `make output-demo` |
 | Tear down | `make destroy-demo` |
+| Prepare tear down only | `make prepare-destroy-demo` |
 
 ---
 
@@ -159,16 +232,24 @@ Attach the IAM policy from `make output-demo` → `tableau_policy_arn` to your T
 make destroy-demo
 ```
 
+If the S3 bucket fails to delete, see **Fresh start** above.
+
 ---
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---------|-----|
-| Bucket name already taken | Choose a different `analytics_bucket_name` |
+| Bucket name already taken | Choose a different `analytics_bucket_name` in `terraform.demo.tfvars` |
+| Destroy: BucketNotEmpty | `make destroy-demo` (runs prepare + empty automatically) |
+| Destroy: Athena workgroup not empty | `make destroy-demo` (sets `athena_workgroup_force_destroy = true`) |
 | Seed fails: table not found | Run `make apply-demo` first |
-| Pipeline fails at StartExport | Missing S3 export permissions | Run `make apply-demo` after pulling latest fixes; verify PITR is enabled |
-| No Athena tables | Wait for Glue crawlers to finish after pipeline run |
+| Pipeline fails at StartExport | Run `make apply-demo` after pulling latest; verify PITR is enabled |
+| Pipeline fails at GlueJobFailed | `make glue-status` for ErrorMessage; `make glue-logs` |
+| Step Function still RUNNING | Normal — six tables × export waits; use `make pipeline-status` |
+| No Athena tables | `make catalog-status`; then `make run-crawlers` |
+| Athena: set up query result location | Switch workgroup to **`tableau-reporting-dev`** |
+| Athena: duplicate columns on `export_date` | Re-run pipeline after latest code (`make apply-demo` + `make run-pipeline-demo` + `make run-crawlers`) |
 | Wrong AWS account | Set `AWS_PROFILE` before running commands |
 
-See [README.md](README.md) for full architecture and troubleshooting details.
+See [README.md](README.md) for architecture and production notes.

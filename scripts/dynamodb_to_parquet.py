@@ -163,8 +163,13 @@ def typed_dynamodb_attribute(attribute_column: F.Column, type_name: str) -> F.Co
     ).cast(StringType())
 
 
-def transform_dynamodb_export(df: DataFrame, logical_name: str, export_date: str) -> DataFrame:
-    """Map DynamoDB Item attributes to curated reporting columns."""
+def transform_dynamodb_export(df: DataFrame, logical_name: str) -> DataFrame:
+    """Map DynamoDB Item attributes to curated reporting columns.
+
+    export_date is encoded in the S3 path (export_date=YYYY-MM-DD/) and registered
+    as a Glue partition by the crawler. Do not also write it as a Parquet column
+    or Athena fails with duplicate column metadata.
+    """
     if "Item" not in df.columns:
         raise ValueError("Expected DynamoDB export records with an Item column")
 
@@ -173,7 +178,6 @@ def transform_dynamodb_export(df: DataFrame, logical_name: str, export_date: str
             typed_dynamodb_attribute(F.col("Item").getField(name), type_name).alias(name)
             for name, type_name in SCHEMA_MAPPINGS[logical_name]
         ]
-        select_exprs.append(F.lit(export_date).alias("export_date"))
         return df.select(*select_exprs)
 
     # Generic fallback for custom tables: flatten all discovered Item attributes.
@@ -182,7 +186,6 @@ def transform_dynamodb_export(df: DataFrame, logical_name: str, export_date: str
         typed_dynamodb_attribute(F.col("Item").getField(field_name), "string").alias(field_name)
         for field_name in item_fields
     ]
-    select_exprs.append(F.lit(export_date).alias("export_date"))
     return df.select(*select_exprs)
 
 
@@ -222,9 +225,9 @@ def main() -> None:
         data_path = resolve_export_data_path(raw_s3_path)
         raise ValueError(f"No DynamoDB export records found under {data_path}")
 
-    curated_df = transform_dynamodb_export(raw_df, logical_name, export_date)
+    curated_df = transform_dynamodb_export(raw_df, logical_name)
 
-    # CURATED_S3_PATH already includes export_date=YYYY-MM-DD; do not partitionBy again.
+    # CURATED_S3_PATH already includes export_date=YYYY-MM-DD; crawler registers it as a partition.
     curated_df.write.mode("overwrite").parquet(curated_s3_path.rstrip("/"))
 
     print(f"Wrote curated Parquet to {curated_s3_path}")
