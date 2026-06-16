@@ -175,6 +175,38 @@ lambda-logs: ## Tail check-export Lambda logs
 		--region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)
 
+.PHONY: pipeline-status
+pipeline-status: ## Show recent Step Functions executions and latest run details
+	@STATE_MACHINE_ARN=$$($(TF) output -raw step_function_arn); \
+	echo "State machine: $$STATE_MACHINE_ARN"; \
+	echo ""; \
+	echo "Recent executions:"; \
+	aws stepfunctions list-executions \
+		--state-machine-arn "$$STATE_MACHINE_ARN" \
+		--max-results 10 \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'executions[*].{Execution:name,Status:status,Started:startDate,Stopped:stopDate}' \
+		--output table; \
+	echo ""; \
+	EXEC_ARN=$$(aws stepfunctions list-executions \
+		--state-machine-arn "$$STATE_MACHINE_ARN" \
+		--max-results 1 \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query 'executions[0].executionArn' --output text); \
+	if [ "$$EXEC_ARN" = "None" ] || [ -z "$$EXEC_ARN" ]; then \
+		echo "No executions found."; \
+		exit 0; \
+	fi; \
+	echo "Latest execution details:"; \
+	aws stepfunctions describe-execution \
+		--execution-arn "$$EXEC_ARN" \
+		--region $(AWS_REGION) \
+		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) \
+		--query '{ExecutionArn:executionArn,Status:status,Started:startDate,Stopped:stopDate,Error:error,Cause:cause}' \
+		--output json
+
 .PHONY: glue-status
 glue-status: ## Show latest Glue job runs and error messages
 	@JOB_NAME=$$($(TF) output -raw glue_job_name); \
