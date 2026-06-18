@@ -192,16 +192,50 @@ make output-demo   # bucket name, workgroup, database, etc.
 
 ---
 
-## 9. Connect Tableau (optional)
+## 9. Connect Tableau
 
-1. Open Tableau → **Amazon Athena** connector
-2. Region: `us-east-1` (or your configured region)
-3. Workgroup: `tableau-reporting-dev`
-4. Staging directory: `s3://<your-bucket>/athena-results/` (from `make output-demo`)
-5. Database: `analytics_dev`
-6. Tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
+### Commands (run in order)
 
-Attach the IAM policy from `make output-demo` → `tableau_policy_arn` to your Tableau user/role.
+From the project root:
+
+```bash
+make apply-demo
+make run-pipeline-demo          # wait for SUCCEEDED
+make catalog-status             # confirm 6 tables
+make tableau-connect            # print connection settings
+```
+
+While `run-pipeline-demo` is running, check progress with `make pipeline-status` (~45–75 minutes for all six tables).
+
+If you have not loaded data yet, run `make seed` before `make run-pipeline-demo`.
+
+### Create IAM access keys for Tableau (one time)
+
+```bash
+aws iam create-access-key --user-name tableau-athena-dev
+```
+
+Save **AccessKeyId** and **SecretAccessKey** — the secret is shown only once.
+
+### Tableau Desktop settings
+
+1. Open Tableau → **Connect** → **Amazon Athena**
+2. Enter:
+
+| Field | Value |
+|-------|--------|
+| Region | `us-east-1` |
+| Access Key / Secret | from `create-access-key` above |
+| S3 Staging Directory | `s3://dynamodb-tableau-reporting-demo-dev/athena-results/` |
+| Workgroup | `tableau-reporting-dev` |
+| Database / Schema | `analytics_dev` |
+
+3. Sign in and select tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
+4. For live connections, filter on `export_date` in custom SQL or use latest partition logic from [infra/athena-queries.md](infra/athena-queries.md)
+
+> **Note:** Use the dedicated `tableau-athena-dev` IAM user — not your admin AWS profile — so Tableau only has read access to curated data and Athena results.
+
+If you prefer your own IAM user instead, set `create_tableau_iam_user = false` in tfvars and attach `tableau_policy_arn` from `make output-demo`.
 
 ---
 
@@ -221,6 +255,7 @@ Attach the IAM policy from `make output-demo` → `tableau_policy_arn` to your T
 | Catalog + crawlers | `make catalog-status` |
 | Re-run crawlers | `make run-crawlers` |
 | Show outputs | `make output-demo` |
+| Tableau connection info | `make tableau-connect` |
 | Tear down | `make destroy-demo` |
 | Prepare tear down only | `make prepare-destroy-demo` |
 

@@ -82,3 +82,18 @@ output "tableau_policy_arn" {
   description = "IAM policy ARN for Tableau Athena access (attach to user or role)."
   value       = aws_iam_policy.tableau_athena.arn
 }
+
+output "tableau_connection" {
+  description = "Connection settings for Tableau Amazon Athena connector."
+  value = {
+    region              = var.aws_region
+    data_catalog        = local.athena_data_catalog_name
+    database            = aws_glue_catalog_database.analytics.name
+    workgroup           = aws_athena_workgroup.reporting.name
+    s3_staging_dir      = "s3://${aws_s3_bucket.analytics.id}/${local.athena_results_prefix}/"
+    analytics_bucket    = aws_s3_bucket.analytics.id
+    iam_user            = var.create_tableau_iam_user ? aws_iam_user.tableau[0].name : null
+    iam_policy_arn      = aws_iam_policy.tableau_athena.arn
+    access_key_command  = var.create_tableau_iam_user ? "aws iam create-access-key --user-name ${aws_iam_user.tableau[0].name}" : "Attach ${aws_iam_policy.tableau_athena.arn} to your IAM user, then use that user's access keys"
+  }
+}

@@ -279,6 +279,19 @@ glue-logs: glue-status ## Tail Glue logs (job log group + standard Glue groups)
 	aws logs tail /aws-glue/jobs/output --since 2h --region $(AWS_REGION) \
 		$(if $(AWS_PROFILE),--profile $(AWS_PROFILE),) 2>/dev/null || true
 
+.PHONY: tableau-connect
+tableau-connect: ## Print Tableau Athena connection settings and IAM access-key command
+	@echo "Tableau Amazon Athena connection settings:"
+	@$(TF) output -json tableau_connection | python3 -m json.tool
+	@echo ""
+	@echo "Create IAM access keys for Tableau (save the SecretAccessKey immediately):"
+	@USER=$$($(TF) output -json tableau_connection | python3 -c 'import json,sys; print(json.load(sys.stdin).get("iam_user") or "")'); \
+	if [ -n "$$USER" ] && [ "$$USER" != "None" ]; then \
+		echo "  aws iam create-access-key --user-name $$USER $(if $(AWS_PROFILE),--profile $(AWS_PROFILE),)"; \
+	else \
+		echo "  Attach $$(terraform -chdir=$(INFRA_DIR) output -raw tableau_policy_arn) to your IAM user first."; \
+	fi
+
 .PHONY: test
 test: validate seed-dry-run ## Run local validation checks (Terraform + seed dry-run)
 	@echo "Local checks passed."

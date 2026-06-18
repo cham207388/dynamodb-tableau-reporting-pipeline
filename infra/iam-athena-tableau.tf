@@ -1,3 +1,10 @@
+locals {
+  athena_data_catalog_name = "AwsDataCatalog"
+  athena_data_catalog_arn  = "arn:aws:athena:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:datacatalog/${local.athena_data_catalog_name}"
+  athena_database_arn      = "${local.athena_data_catalog_arn}/database/${aws_glue_catalog_database.analytics.name}"
+  athena_tables_arn        = "${local.athena_database_arn}/table/*"
+}
+
 resource "aws_iam_policy" "tableau_athena" {
   name        = "${local.name_prefix}-tableau-athena"
   description = "Least-privilege Athena and Glue read access for Tableau reporting. No write access to raw or curated data."
@@ -12,6 +19,7 @@ resource "aws_iam_policy" "tableau_athena" {
           "athena:StartQueryExecution",
           "athena:GetQueryExecution",
           "athena:GetQueryResults",
+          "athena:GetQueryResultsStream",
           "athena:StopQueryExecution",
           "athena:GetWorkGroup",
           "athena:ListWorkGroups"
@@ -21,7 +29,7 @@ resource "aws_iam_policy" "tableau_athena" {
         ]
       },
       {
-        Sid    = "AthenaListAccess"
+        Sid    = "AthenaListGlobals"
         Effect = "Allow"
         Action = [
           "athena:ListDataCatalogs",
@@ -29,6 +37,20 @@ resource "aws_iam_policy" "tableau_athena" {
           "athena:ListTableMetadata"
         ]
         Resource = "*"
+      },
+      {
+        Sid    = "AthenaCatalogRead"
+        Effect = "Allow"
+        Action = [
+          "athena:GetDataCatalog",
+          "athena:GetDatabase",
+          "athena:GetTableMetadata"
+        ]
+        Resource = [
+          local.athena_data_catalog_arn,
+          local.athena_database_arn,
+          local.athena_tables_arn
+        ]
       },
       {
         Sid    = "GlueReadCatalog"
@@ -39,7 +61,8 @@ resource "aws_iam_policy" "tableau_athena" {
           "glue:GetTable",
           "glue:GetTables",
           "glue:GetPartition",
-          "glue:GetPartitions"
+          "glue:GetPartitions",
+          "glue:BatchGetPartition"
         ]
         Resource = [
           "arn:aws:glue:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:catalog",
@@ -48,13 +71,43 @@ resource "aws_iam_policy" "tableau_athena" {
         ]
       },
       {
-        Sid    = "S3ListBucket"
+        Sid    = "S3BucketLocation"
         Effect = "Allow"
         Action = [
-          "s3:ListBucket",
           "s3:GetBucketLocation"
         ]
         Resource = aws_s3_bucket.analytics.arn
+      },
+      {
+        Sid    = "S3ListCuratedPrefix"
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket"
+        ]
+        Resource = aws_s3_bucket.analytics.arn
+        Condition = {
+          StringLike = {
+            "s3:prefix" = [
+              "${local.curated_prefix}/*"
+            ]
+          }
+        }
+      },
+      {
+        Sid    = "S3ListAthenaResultsPrefix"
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucket",
+          "s3:ListBucketMultipartUploads"
+        ]
+        Resource = aws_s3_bucket.analytics.arn
+        Condition = {
+          StringLike = {
+            "s3:prefix" = [
+              "${local.athena_results_prefix}/*"
+            ]
+          }
+        }
       },
       {
         Sid    = "S3ReadCuratedData"
@@ -70,7 +123,8 @@ resource "aws_iam_policy" "tableau_athena" {
         Action = [
           "s3:GetObject",
           "s3:PutObject",
-          "s3:DeleteObject"
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload"
         ]
         Resource = "${aws_s3_bucket.analytics.arn}/${local.athena_results_prefix}/*"
       }
