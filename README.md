@@ -506,3 +506,135 @@ terraform output
 ```
 
 Key outputs include bucket name, Glue database, Athena workgroup, Step Functions ARN, schedule name, reporting table list, and Tableau policy ARN.
+
+---
+
+<details>
+<summary>AWS Athena + Tableau connection details</summary>
+
+### 1) Prerequisites from this project
+
+Run these first so Athena has tables and the IAM policy is current:
+
+```bash
+make apply-demo
+make run-pipeline-demo
+make catalog-status
+make tableau-connect
+```
+
+Expected from `make tableau-connect`:
+
+- Region: `us-east-1`
+- Workgroup: `tableau-reporting-dev`
+- Database: `analytics_dev`
+- Staging dir: `s3://<analytics-bucket>/athena-results/`
+- IAM user (default): `tableau-athena-dev`
+
+Create an access key for Tableau auth:
+
+```bash
+aws iam create-access-key --user-name tableau-athena-dev
+```
+
+Save the returned `AccessKeyId` and `SecretAccessKey` immediately.
+
+### 2) Install the correct Athena JDBC driver (Tableau Desktop)
+
+For this project, use the Athena JDBC **2.x with AWS SDK included** build.
+This avoids `com/amazonaws/auth/AWSCredentialsProvider` class errors that occur with the no-SDK jar.
+
+macOS driver folder:
+
+```bash
+~/Library/Tableau/Drivers
+```
+
+Download:
+
+```bash
+mkdir -p ~/Library/Tableau/Drivers
+curl -fL "https://downloads.athena.us-east-1.amazonaws.com/drivers/JDBC/SimbaAthenaJDBC-2.2.4.1000/AthenaJDBC42-2.2.4.1000.jar" \
+  -o ~/Library/Tableau/Drivers/AthenaJDBC42-2.2.4.1000.jar
+```
+
+Important:
+
+- Keep only one Athena JDBC jar in the Tableau driver folder.
+- Remove older/conflicting Athena jars (for example `AthenaJDBC42-2.2.4.1001.jar`).
+
+### 3) Add `athena.properties` (recommended for stable Tableau behavior)
+
+Create:
+
+```bash
+~/Documents/My Tableau Repository/Datasources/athena.properties
+```
+
+Contents:
+
+```properties
+Region=us-east-1
+AwsRegion=us-east-1
+WorkGroup=tableau-reporting-dev
+Workgroup=tableau-reporting-dev
+OutputLocation=s3://<analytics-bucket>/athena-results/
+S3OutputLocation=s3://<analytics-bucket>/athena-results/
+UseResultsetStreaming=0
+LogLevel=6
+LogPath=/tmp
+UseAwsLogger=1
+MetadataRetrievalMethod=ProxyAPI
+```
+
+Replace `<analytics-bucket>` with your actual bucket from `make tableau-connect`.
+
+### 4) Tableau Athena connector form values
+
+Open Tableau -> **Connect** -> **Amazon Athena**, then fill:
+
+| Field | Value |
+|-------|-------|
+| Server | `athena.us-east-1.amazonaws.com` |
+| Port | `443` |
+| S3 Staging Directory | `s3://<analytics-bucket>/athena-results/` |
+| Authentication | Username and Password |
+| Access Key ID | `AccessKeyId` from `aws iam create-access-key` |
+| Secret Access Key | matching `SecretAccessKey` |
+
+After sign-in:
+
+- Catalog: `AwsDataCatalog`
+- Database/Schema: `analytics_dev`
+- Use curated tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
+
+### 5) Restart requirement
+
+After changing JDBC jar files or `athena.properties`, fully quit Tableau and reopen it.
+
+### 6) Known error mapping
+
+- `Required Connection Key(s): AwsRegion`  
+  -> Region properties were not loaded. Verify `athena.properties` path and restart Tableau.
+- `com/amazonaws/auth/AWSCredentialsProvider`  
+  -> Wrong Athena jar (usually no-SDK build). Use `AthenaJDBC42-2.2.4.1000.jar`.
+- `Unable to connect ... access privileges`  
+  -> Recreate access key, verify IAM policy attachment, and confirm workgroup/db values from `make tableau-connect`.
+
+### 7) Optional local checks (macOS)
+
+Test outbound connectivity:
+
+```bash
+nc -vz athena.us-east-1.amazonaws.com 443
+nc -vz athena.us-east-1.amazonaws.com 444
+```
+
+If logs are enabled, inspect:
+
+```bash
+ls -1 /tmp | grep AthenaJDBC
+```
+
+
+</details>

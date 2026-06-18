@@ -224,14 +224,15 @@ Save **AccessKeyId** and **SecretAccessKey** — the secret is shown only once.
 
 | Field | Value |
 |-------|--------|
-| Region | `us-east-1` |
+| Server | `athena.us-east-1.amazonaws.com` |
 | Access Key / Secret | from `create-access-key` above |
 | S3 Staging Directory | `s3://dynamodb-tableau-reporting-demo-dev/athena-results/` |
-| Workgroup | `tableau-reporting-dev` |
 | Database / Schema | `analytics_dev` |
 
-3. Sign in and select tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
-4. For live connections, filter on `export_date` in custom SQL or use latest partition logic from [infra/athena-queries.md](infra/athena-queries.md)
+1. Sign in and select tables: `customers`, `products`, `orders`, `order_items`, `payments`, `inventory_events`
+2. For live connections, filter on `export_date` in custom SQL or use latest partition logic from [infra/athena-queries.md](infra/athena-queries.md)
+
+> If your Tableau version still has a separate **Workgroup** field, set it to `tableau-reporting-dev` and keep Server as `athena.us-east-1.amazonaws.com`.
 
 > **Note:** Use the dedicated `tableau-athena-dev` IAM user — not your admin AWS profile — so Tableau only has read access to curated data and Athena results.
 
@@ -284,6 +285,7 @@ If the S3 bucket fails to delete, see **Fresh start** above.
 | Step Function still RUNNING | Normal — six tables × export waits; use `make pipeline-status` |
 | No Athena tables | `make catalog-status`; then `make run-crawlers` |
 | Athena: set up query result location | Switch workgroup to **`tableau-reporting-dev`** |
+| Tableau Athena sign-in fails with valid keys | Use Server `athena.us-east-1.amazonaws.com:443;Workgroup=tableau-reporting-dev` and rerun `make apply-demo` to refresh IAM policy |
 | Athena: duplicate columns on `export_date` | Re-run pipeline after latest code (`make apply-demo` + `make run-pipeline-demo` + `make run-crawlers`) |
 | Wrong AWS account | Set `AWS_PROFILE` before running commands |
 

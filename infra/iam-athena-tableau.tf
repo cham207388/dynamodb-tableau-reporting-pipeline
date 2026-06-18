@@ -21,12 +21,19 @@ resource "aws_iam_policy" "tableau_athena" {
           "athena:GetQueryResults",
           "athena:GetQueryResultsStream",
           "athena:StopQueryExecution",
-          "athena:GetWorkGroup",
-          "athena:ListWorkGroups"
+          "athena:GetWorkGroup"
         ]
         Resource = [
           "arn:aws:athena:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:workgroup/${aws_athena_workgroup.reporting.name}"
         ]
+      },
+      {
+        Sid    = "AthenaListWorkGroups"
+        Effect = "Allow"
+        Action = [
+          "athena:ListWorkGroups"
+        ]
+        Resource = "*"
       },
       {
         Sid    = "AthenaListGlobals"
