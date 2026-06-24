@@ -6,6 +6,94 @@ DynamoDB is never queried for reporting workloads after this pipeline is deploye
 
 ## Architecture
 
+DynamoDB holds the **source of truth** for operational data. Tableau reads **processed, curated data** through Athena so reporting workloads never scan or query production DynamoDB tables.
+
+### Architecture diagram
+
+```mermaid
+flowchart LR
+  subgraph source [Source]
+    DDB[(DynamoDB\nSource of truth)]
+  end
+
+  subgraph pipeline [Daily pipeline]
+    L[Lambda\nExport control]
+    S3[(S3\nAnalytics bucket)]
+    G[Glue\nETL transform]
+  end
+
+  subgraph reporting [Reporting]
+    ATH[Athena\nSQL engine]
+    TAB[Tableau\nDashboards]
+  end
+
+  L -->|"start / monitor export"| DDB
+  DDB -->|"PITR export (raw JSON)"| S3
+  S3 -->|"read raw"| G
+  G -->|"write Parquet (curated)"| S3
+  ATH -->|"read curated data"| S3
+  TAB -->|"JDBC queries"| ATH
+```
+
+### Pipeline in plain English
+
+```
+EventBridge Scheduler  →  "Wake up every day and start the pipeline"
+Step Functions         →  "Run each step in order, one table at a time"
+Lambda                 →  "Start the export and check when it's finished"
+DynamoDB               →  "Here's a snapshot of my data" (export)
+S3 (raw)               →  "Store the snapshot files"
+Glue                   →  "Clean it up and save as Parquet"
+S3 (curated)           →  "Store the report-ready data"
+Athena                 →  "Run SQL on that data"
+Tableau                →  "Show charts to users"
+```
+
+EventBridge kicks off the job on a schedule. Step Functions orchestrates the sequence (export → wait → transform → catalog). Lambda handles the export API calls because DynamoDB exports are asynchronous—you need something to start them and poll until they complete.
+
+### Pipeline stages
+
+| Stage | What happens |
+|-------|----------------|
+| **1. Trigger** | EventBridge Scheduler starts the job |
+| **2. Orchestrate** | Step Functions runs the steps in order per table |
+| **3. Export** | Lambda starts/monitors DynamoDB PITR export → raw files land in S3 |
+| **4. Transform** | Glue turns raw JSON into curated Parquet in S3 |
+| **5. Catalog** | Glue Crawler (optional) registers tables for Athena |
+| **6. Consume** | Athena/Tableau query the curated data (outside the scheduled run) |
+
+Export is one stage inside the pipeline—not the whole pipeline.
+
+### Simple mental model
+
+```
+Pipeline  = export + transform + catalog registration
+            (automated daily)
+
+Reporting = Athena + Tableau querying curated data
+            (whenever users open dashboards)
+```
+
+- **Export** = “Copy a snapshot out of DynamoDB”
+- **Pipeline** = “Copy it out, clean it up, store it for reporting, and keep doing that every day”
+
+### Service responsibilities
+
+| Service | Responsibility | Communicates with |
+|---------|----------------|-------------------|
+| **EventBridge Scheduler** | Fires the pipeline on a daily cron (default 07:00 UTC). Passes the list of reporting tables to Step Functions. | Step Functions |
+| **Step Functions** | Orchestrates the full per-table workflow: export → poll → Glue ETL → optional crawler. Processes tables sequentially (`MaxConcurrency=1`). | Lambda, Glue, Glue Crawler (optional) |
+| **DynamoDB** | Stores operational source-of-truth data. Provides point-in-time recovery (PITR) snapshots for offline export—no interactive reporting queries. | Lambda (export API), S3 (native export write to `raw/`) |
+| **Lambda** | Starts and monitors DynamoDB PITR exports (`ExportTableToPointInTime`, `DescribeExport`). Invoked by Step Functions on a daily schedule. | DynamoDB, Step Functions |
+| **S3** | Central analytics storage: raw DynamoDB exports, curated Parquet, Athena query results, and Glue scratch space. | DynamoDB (receives exports), Glue (read raw / write curated), Athena (read curated / write results) |
+| **Glue** | Transforms raw DynamoDB JSON into analytics-ready Parquet. Optionally registers table metadata in the Glue Data Catalog for Athena. | S3, Step Functions |
+| **Athena** | Serverless SQL engine for reporting. Queries curated Parquet in S3 through the Glue Data Catalog. Enforces result location and scan limits. | S3, Glue Data Catalog, Tableau |
+| **Tableau** | BI and dashboard layer. Connects via the Athena connector (JDBC). Reads processed data only—never queries DynamoDB directly. | Athena |
+
+For the full L2 architecture with orchestration, IAM, and observability details, see [`architecture.draw.io.md`](architecture.draw.io.md) and [`architecture.drawio`](architecture.drawio).
+
+### Pipeline flow (detailed)
+
 ```
 DynamoDB tables (PITR enabled)
   -> EventBridge Scheduler (daily)
@@ -635,6 +723,14 @@ If logs are enabled, inspect:
 ```bash
 ls -1 /tmp | grep AthenaJDBC
 ```
+
+</details>
+
+---
+
+<details>
+<summary>Architecture diagram</summary>
+
 
 
 </details>
